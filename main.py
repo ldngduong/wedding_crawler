@@ -740,13 +740,8 @@ async def ingest_ten_times_events_new(request: TenTimesIngestRequest):
     Set persist=false to preview mapped events first.
     """
     logger.info(
-        "Received new Playwright 10times ingest list_url='%s' limit=%s pages=%s max_pages=%s enrich_details=%s persist=%s",
-        request.list_url,
-        request.limit,
-        request.pages,
-        request.max_pages,
-        request.enrich_details,
-        request.persist,
+        "[10times] POST /ten-times-new/events/ingest body=%s",
+        request.model_dump() if hasattr(request, "model_dump") else request.dict(),
     )
     try:
         crawl_result = await crawl_ten_times_events_with_playwright_new(

@@ -1249,41 +1249,13 @@ class TenTimesSessionClient:
         await self._client.aclose()
 
     async def load_cookies(self) -> None:
-        if not self.cookie_path.exists():
-            return
-        data = json.loads(self.cookie_path.read_text(encoding="utf-8"))
-        for cookie in data.get("cookies", []):
-            name = cookie.get("name")
-            value = cookie.get("value")
-            if name and value is not None:
-                self._client.cookies.set(
-                    name,
-                    value,
-                    domain=cookie.get("domain") or "10times.com",
-                    path=cookie.get("path") or "/",
-                )
+        return
 
     async def save_cookies(self) -> None:
-        cookies = []
-        for cookie in self._client.cookies.jar:
-            cookies.append(
-                {
-                    "name": cookie.name,
-                    "value": cookie.value,
-                    "domain": cookie.domain,
-                    "path": cookie.path,
-                    "expires": cookie.expires,
-                }
-            )
-        self.cookie_path.write_text(
-            json.dumps({"savedAt": time.time(), "cookies": cookies}, indent=2),
-            encoding="utf-8",
-        )
+        return
 
     async def clear_cookies(self) -> None:
         self._client.cookies.clear()
-        if self.cookie_path.exists():
-            self.cookie_path.unlink()
 
     def cookie_header(self) -> str:
         return "; ".join(f"{cookie.name}={cookie.value}" for cookie in self._client.cookies.jar)
@@ -1646,7 +1618,6 @@ async def crawl_ten_times_events_with_diagnostics_new(
         "pages_requested": pages,
         "max_pages": max_pages,
         "all_pages": all_pages,
-        "cookie_path": str(cookie_path),
         "list_pages_fetched": 0,
         "detail_pages_fetched": 0,
         "login_refresh_triggered": False,
@@ -1819,7 +1790,6 @@ async def crawl_ten_times_events_with_playwright_new(
         "pages_requested": pages,
         "max_pages": max_pages,
         "all_pages": all_pages,
-        "cookie_path": str(cookie_path),
         "list_pages_fetched": 0,
         "detail_pages_fetched": 0,
         "page_results": [],
@@ -1834,21 +1804,43 @@ async def crawl_ten_times_events_with_playwright_new(
     parse_failures: List[Dict[str, Any]] = []
     events_by_url: Dict[str, Dict[str, Any]] = {}
     detail_urls: List[str] = []
+    logger.info(
+        "[10times] crawl_start list_url=%s limit=%s pages=%s max_pages=%s enrich_details=%s headless=%s detail_concurrency=%s cf_wait=%s cf_reloads=%s cf_reload_wait=%s",
+        list_url,
+        limit,
+        pages,
+        max_pages,
+        enrich_details,
+        headless,
+        detail_concurrency,
+        cloudflare_manual_wait_seconds,
+        cloudflare_reload_attempts,
+        cloudflare_reload_wait_seconds,
+    )
 
     async with async_playwright() as p:
+        logger.info("[10times] launching_browser headless=%s", headless)
         browser = await p.chromium.launch(
             headless=headless,
             args=["--disable-blink-features=AutomationControlled"],
         )
         context = await browser.new_context(viewport={"width": 1365, "height": 900})
-        await _load_playwright_cookie_file(context, cookie_path)
         page = await context.new_page()
         account_refresh_count = 0
         max_account_refreshes = 10
 
         async def wait_for_manual_cloudflare(target_page: Any, *, source: str, url: str) -> bool:
             if headless or cloudflare_manual_wait_seconds <= 0:
+                logger.info("[10times] cloudflare_wait_skipped source=%s headless=%s wait=%s url=%s", source, headless, cloudflare_manual_wait_seconds, url)
                 return False
+            logger.info(
+                "[10times] cloudflare_detected source=%s url=%s wait_seconds=%s reload_attempts=%s reload_wait=%s",
+                source,
+                url,
+                cloudflare_manual_wait_seconds,
+                cloudflare_reload_attempts,
+                cloudflare_reload_wait_seconds,
+            )
             diagnostics["cloudflare_manual_waits"].append(
                 {
                     "source": source,
@@ -1858,6 +1850,27 @@ async def crawl_ten_times_events_with_playwright_new(
                 }
             )
             total_started_at = time.time()
+
+            async def reload_cloudflare_page(reason: str) -> None:
+                current_url = target_page.url
+                diagnostics["cloudflare_manual_waits"][-1].setdefault("reload_urls", []).append(current_url)
+                diagnostics["cloudflare_manual_waits"][-1].setdefault("reload_reasons", []).append(reason)
+                logger.info("Reloading 10times Cloudflare page source=%s reason=%s url=%s", source, reason, current_url)
+                try:
+                    await target_page.reload(wait_until="domcontentloaded", timeout=90000)
+                except Exception as reload_error:
+                    diagnostics["cloudflare_manual_waits"][-1].setdefault("reload_errors", []).append(str(reload_error))
+                    logger.info("Playwright reload failed, navigating again url=%s error=%s", current_url, reload_error)
+                    await target_page.goto(current_url, wait_until="domcontentloaded", timeout=90000)
+                await target_page.wait_for_timeout(int(cloudflare_reload_wait_seconds * 1000))
+
+            try:
+                initial_html = await _safe_playwright_content(target_page)
+                if _looks_like_10times_reloadable_cloudflare(initial_html):
+                    diagnostics["cloudflare_manual_waits"][-1]["initial_reload"] = True
+                    await reload_cloudflare_page("initial_reloadable_cloudflare")
+            except Exception as error:
+                diagnostics["cloudflare_manual_waits"][-1].setdefault("reload_errors", []).append(str(error))
             for reload_index in range(max(0, cloudflare_reload_attempts) + 1):
                 started_at = time.time()
                 while time.time() - started_at < cloudflare_manual_wait_seconds:
@@ -1868,28 +1881,29 @@ async def crawl_ten_times_events_with_playwright_new(
                     except Exception:
                         continue
                     if not _looks_like_10times_security_verification(html_after_wait):
-                        await _save_playwright_cookie_file(context, cookie_path)
+                        logger.info("[10times] cloudflare_resolved source=%s url=%s reloads_used=%s waited_seconds=%s", source, target_page.url, reload_index, round(time.time() - total_started_at, 1))
                         diagnostics["cloudflare_manual_waits"][-1]["resolved"] = True
                         diagnostics["cloudflare_manual_waits"][-1]["reloads_used"] = reload_index
                         diagnostics["cloudflare_manual_waits"][-1]["waited_seconds"] = round(time.time() - total_started_at, 1)
                         return True
                 if reload_index < max(0, cloudflare_reload_attempts):
                     try:
-                        diagnostics["cloudflare_manual_waits"][-1].setdefault("reload_urls", []).append(target_page.url)
-                        await target_page.reload(wait_until="domcontentloaded", timeout=90000)
-                        await target_page.wait_for_timeout(int(cloudflare_reload_wait_seconds * 1000))
+                        await reload_cloudflare_page(f"wait_timeout_{reload_index + 1}")
                     except Exception as error:
                         diagnostics["cloudflare_manual_waits"][-1].setdefault("reload_errors", []).append(str(error))
             diagnostics["cloudflare_manual_waits"][-1]["resolved"] = False
             diagnostics["cloudflare_manual_waits"][-1]["waited_seconds"] = round(time.time() - total_started_at, 1)
+            logger.info("[10times] cloudflare_not_resolved source=%s url=%s waited_seconds=%s", source, target_page.url, diagnostics["cloudflare_manual_waits"][-1]["waited_seconds"])
             return False
 
         async def refresh_browser_session() -> bool:
             nonlocal browser, context, page, account_refresh_count
             if not refresh_account_on_wall or account_refresh_count >= max_account_refreshes:
+                logger.info("[10times] account_refresh_skipped enabled=%s count=%s max=%s", refresh_account_on_wall, account_refresh_count, max_account_refreshes)
                 return False
             diagnostics["account_refresh_triggered"] = True
             try:
+                logger.info("[10times] account_refresh_start count=%s", account_refresh_count + 1)
                 login_result = await _refresh_10times_account_with_browser(
                     cookie_path=cookie_path,
                     list_url=list_url,
@@ -1906,20 +1920,22 @@ async def crawl_ten_times_events_with_playwright_new(
                 }
                 diagnostics["account_refreshes"].append(refresh_record)
                 diagnostics["account_refresh"] = refresh_record
+                logger.info("[10times] account_refresh_done email=%s verify_ok=%s", login_result.email, bool(login_result.verify and login_result.verify.ok))
                 await browser.close()
                 browser = await p.chromium.launch(
                     headless=headless,
                     args=["--disable-blink-features=AutomationControlled"],
                 )
                 context = await browser.new_context(viewport={"width": 1365, "height": 900})
-                await _load_playwright_cookie_file(context, cookie_path)
                 page = await context.new_page()
                 return True
             except Exception as error:
                 diagnostics["account_refresh_error"] = str(error)
+                logger.info("[10times] account_refresh_failed error=%s", error)
                 return False
 
         async def goto_listing_page(target_page: int) -> bool:
+            logger.info("[10times] goto_listing_page target_page=%s url=%s", target_page, list_url)
             await page.goto(list_url, wait_until="domcontentloaded", timeout=90000)
             if target_page <= 1:
                 return True
@@ -1931,8 +1947,11 @@ async def crawl_ten_times_events_with_playwright_new(
 
         page_number = 1
         try:
+            logger.info("[10times] goto_initial_list url=%s", list_url)
             await page.goto(list_url, wait_until="domcontentloaded", timeout=90000)
+            logger.info("[10times] initial_list_loaded current_url=%s", page.url)
         except Exception as error:
+            logger.info("[10times] initial_list_failed error=%s", error)
             failures.append(
                 {
                     "url": list_url,
@@ -1946,18 +1965,21 @@ async def crawl_ten_times_events_with_playwright_new(
         while not failures or diagnostics["list_pages_fetched"] > 0:
             if page_number > effective_pages:
                 diagnostics["stop_reason"] = "max_pages_reached"
+                logger.info("[10times] stop reason=max_pages_reached page=%s effective_pages=%s", page_number, effective_pages)
                 break
             if len(events_by_url) >= limit:
                 diagnostics["stop_reason"] = "limit_reached"
+                logger.info("[10times] stop reason=limit_reached count=%s limit=%s", len(events_by_url), limit)
                 break
 
             page_url = page.url
             try:
+                logger.info("[10times] read_list_page page=%s url=%s", page_number, page_url)
                 await page.wait_for_timeout(2500)
                 await _scroll_for_event_api(page)
                 html = await _safe_playwright_content(page)
-                await _save_playwright_cookie_file(context, cookie_path)
             except Exception as error:
+                logger.info("[10times] read_list_page_failed page=%s url=%s error=%s", page_number, page_url, error)
                 failures.append(
                     {
                         "url": page_url,
@@ -1970,6 +1992,7 @@ async def crawl_ten_times_events_with_playwright_new(
                 continue
 
             if _is_wall_html(html) or _looks_like_10times_limit_wall(html):
+                logger.info("[10times] wall_detected page=%s url=%s security=%s limit=%s", page_number, page_url, _looks_like_10times_security_verification(html), _looks_like_10times_limit_wall(html))
                 if _looks_like_10times_security_verification(html) and await wait_for_manual_cloudflare(
                     page,
                     source="playwright_page",
@@ -2000,6 +2023,7 @@ async def crawl_ten_times_events_with_playwright_new(
 
             diagnostics["list_pages_fetched"] += 1
             page_events, page_detail_urls = _parse_list_events(html, page_url)
+            logger.info("[10times] parsed_list_page page=%s parsed_events=%s detail_urls=%s", page_number, len(page_events), len(page_detail_urls))
             detail_urls.extend(page_detail_urls)
             before_count = len(events_by_url)
             for event in page_events:
@@ -2025,16 +2049,19 @@ async def crawl_ten_times_events_with_playwright_new(
             if not clicked_next:
                 diagnostics["stop_reason"] = "no_next_pagination_button"
                 diagnostics["stop_page"] = page_number
+                logger.info("[10times] stop reason=no_next_pagination_button page=%s", page_number)
                 break
             page_number = next_page
 
         detail_urls = list(dict.fromkeys(detail_urls))[:limit]
+        logger.info("[10times] detail_phase enrich=%s detail_urls=%s", enrich_details, len(detail_urls))
         if enrich_details and detail_urls:
             detail_semaphore = asyncio.Semaphore(max(1, detail_concurrency))
             detail_lock = asyncio.Lock()
 
             async def fetch_playwright_detail(url: str) -> None:
                 async with detail_semaphore:
+                    logger.info("[10times] detail_start url=%s", url)
                     detail_page = await context.new_page()
                     try:
                         await fetch_playwright_detail_with_page(detail_page, url)
@@ -2050,15 +2077,18 @@ async def crawl_ten_times_events_with_playwright_new(
                             )
                     finally:
                         await detail_page.close()
+                        logger.info("[10times] detail_closed url=%s", url)
 
             async def fetch_playwright_detail_with_page(detail_page: Any, url: str) -> None:
                 detail_html = ""
                 for attempt in range(2):
                     try:
+                        logger.info("[10times] detail_goto url=%s attempt=%s", url, attempt + 1)
                         await detail_page.goto(url, wait_until="domcontentloaded", timeout=90000)
                         await detail_page.wait_for_timeout(1200)
                         detail_html = await _safe_playwright_content(detail_page)
                     except Exception as error:
+                        logger.info("[10times] detail_failed url=%s attempt=%s error=%s", url, attempt + 1, error)
                         async with detail_lock:
                             failures.append(
                                 {
@@ -2094,6 +2124,7 @@ async def crawl_ten_times_events_with_playwright_new(
                     detail_html = ""
                     break
                 if not detail_html:
+                    logger.info("[10times] detail_empty url=%s", url)
                     return
                 detail_event = _parse_detail_event(detail_html, url)
                 detail_event = _merge_event(
@@ -2105,6 +2136,7 @@ async def crawl_ten_times_events_with_playwright_new(
                     detail_event = _merge_event(detail_event, extra_detail_event)
                 async with detail_lock:
                     diagnostics["detail_pages_fetched"] += 1
+                    logger.info("[10times] detail_parsed url=%s detail_pages_fetched=%s", url, diagnostics["detail_pages_fetched"])
                     if url in events_by_url:
                         events_by_url[url] = _merge_event(events_by_url[url], detail_event)
                     else:
@@ -2112,8 +2144,8 @@ async def crawl_ten_times_events_with_playwright_new(
 
             await asyncio.gather(*(fetch_playwright_detail(url) for url in detail_urls))
 
-        await _save_playwright_cookie_file(context, cookie_path)
         await browser.close()
+        logger.info("[10times] browser_closed")
 
     events = _dedupe_events(list(events_by_url.values()))[:limit]
     if not events and not failures:
@@ -2188,36 +2220,11 @@ def _build_listing_page_url(list_url: str, page: int) -> str:
 
 
 async def _load_playwright_cookie_file(context: Any, cookie_path: Path | str) -> None:
-    path = Path(cookie_path)
-    if not path.exists():
-        return
-    data = json.loads(path.read_text(encoding="utf-8"))
-    cookies = []
-    for cookie in data.get("cookies", []):
-        name = cookie.get("name")
-        value = cookie.get("value")
-        if not name or value is None:
-            continue
-        item = {
-            "name": name,
-            "value": value,
-            "domain": cookie.get("domain") or "10times.com",
-            "path": cookie.get("path") or "/",
-        }
-        expires = cookie.get("expires")
-        if isinstance(expires, (int, float)) and expires > 0:
-            item["expires"] = expires
-        cookies.append(item)
-    if cookies:
-        await context.add_cookies(cookies)
+    return
 
 
 async def _save_playwright_cookie_file(context: Any, cookie_path: Path | str) -> None:
-    cookies = await context.cookies(TEN_TIMES_BASE_URL)
-    Path(cookie_path).write_text(
-        json.dumps({"savedAt": time.time(), "cookies": cookies}, indent=2),
-        encoding="utf-8",
-    )
+    return
 
 
 async def _click_listing_page_number(page: Any, page_number: int) -> bool:
@@ -2323,6 +2330,17 @@ def _looks_like_10times_security_verification(html: str) -> bool:
         or "cf-mitigated" in text
         or "just a moment" in text
         or "enable javascript and cookies" in text
+    )
+
+
+def _looks_like_10times_reloadable_cloudflare(html: str) -> bool:
+    text = (html or "").lower()
+    return (
+        "<title>just a moment" in text
+        or "window._cf_chl_opt" in text
+        or "/cdn-cgi/challenge-platform/" in text
+        or "__cf_chl_tk" in text
+        or "__cf_chl_rt_tk" in text
     )
 
 
