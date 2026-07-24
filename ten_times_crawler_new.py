@@ -18,6 +18,7 @@ from dotenv import load_dotenv
 from generic_mapper import ingest_generic_events_to_eagle
 from schemas import GenericAttendeeDict, GenericCompanyDict, GenericMappedEventDict, GenericOccurrenceDict
 from ten_minute_mail import TemporaryEmailOtp, TenMinuteMailClient
+from util.geocoding import coords_to_text
 
 logger = logging.getLogger(__name__)
 
@@ -1130,6 +1131,45 @@ def _dedupe_events(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return deduped
 
 
+async def _apply_reverse_geocoding(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    cache: Dict[Tuple[float, float], Optional[Dict[str, Any]]] = {}
+    async with httpx.AsyncClient() as client:
+        for event in events:
+            occurrence = event.get("occurrence") if isinstance(event.get("occurrence"), dict) else None
+            if not occurrence:
+                continue
+            lat = _first_float(occurrence.get("latitude"))
+            lng = _first_float(occurrence.get("longitude"))
+            if lat is None or lng is None:
+                continue
+            key = (round(lat, 6), round(lng, 6))
+            if key not in cache:
+                try:
+                    cache[key] = await coords_to_text(lat, lng, client=client)
+                except Exception as error:
+                    logger.info("[10times] reverse_geocode_failed lat=%s lng=%s error=%s", lat, lng, error)
+                    cache[key] = None
+            location = cache.get(key)
+            if not location:
+                continue
+            formatted = _first_string(location.get("formatted"))
+            if formatted:
+                occurrence["locationText"] = formatted
+            if location.get("road") and not occurrence.get("streetAddress"):
+                occurrence["streetAddress"] = location.get("road")
+            if location.get("city"):
+                occurrence["city"] = location.get("city")
+                event["city"] = location.get("city")
+            if location.get("state"):
+                occurrence["region"] = location.get("state")
+            if location.get("postcode"):
+                occurrence["postalCode"] = location.get("postcode")
+            if location.get("country"):
+                occurrence["country"] = location.get("country")
+                event["country"] = location.get("country")
+    return events
+
+
 async def crawl_ten_times_events_with_diagnostics(
     *,
     list_url: str = TEN_TIMES_DEFAULT_LIST_URL,
@@ -1758,8 +1798,11 @@ async def crawl_ten_times_events_with_diagnostics_new(
     if not events and not failures:
         parse_failures.append({"reason": "no_events_found", "list_url": list_url})
 
+    mapped_events = [mapped for event in events if (mapped := _map_10times_event_to_generic(event))]
+    mapped_events = await _apply_reverse_geocoding(mapped_events)
+
     return {
-        "events": [mapped for event in events if (mapped := _map_10times_event_to_generic(event))],
+        "events": mapped_events,
         "parse_failures": [*parse_failures, *failures],
         "diagnostics": diagnostics,
     }
@@ -2151,8 +2194,11 @@ async def crawl_ten_times_events_with_playwright_new(
     if not events and not failures:
         parse_failures.append({"reason": "no_events_found", "list_url": list_url})
 
+    mapped_events = [mapped for event in events if (mapped := _map_10times_event_to_generic(event))]
+    mapped_events = await _apply_reverse_geocoding(mapped_events)
+
     return {
-        "events": [mapped for event in events if (mapped := _map_10times_event_to_generic(event))],
+        "events": mapped_events,
         "parse_failures": [*parse_failures, *failures],
         "diagnostics": diagnostics,
     }

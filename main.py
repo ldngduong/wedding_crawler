@@ -140,118 +140,118 @@ async def close_ten_minute_mail_client():
     await ten_minute_mail_client.aclose()
 
 
-@app.get("/ten-minute-mail/address")
-async def get_ten_minute_mail_address(
-    force_new: bool = Query(False, description="Force a fresh inbox"),
-    domain_suffix: Optional[str] = Query(".net", description="Preferred email suffix, e.g. .net or .com"),
-):
-    """
-    Get a 10minutemail address and remaining lifetime.
-    Reuses the current inbox until it expires unless force_new=true.
-    """
-    try:
-        ten_minute_mail_client.set_preferred_domain_suffix(domain_suffix)
-        email = await ten_minute_mail_client.get_gmail(force_new=force_new)
-        return {
-            "address": email.address,
-            "secondsLeft": email.seconds_left,
-            "expiresAt": email.expires_at,
-        }
-    except Exception as e:
-        logger.error(f"Error getting 10minutemail address: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+# @app.get("/ten-minute-mail/address")
+# async def get_ten_minute_mail_address(
+#     force_new: bool = Query(False, description="Force a fresh inbox"),
+#     domain_suffix: Optional[str] = Query(".net", description="Preferred email suffix, e.g. .net or .com"),
+# ):
+#     """
+#     Get a 10minutemail address and remaining lifetime.
+#     Reuses the current inbox until it expires unless force_new=true.
+#     """
+#     try:
+#         ten_minute_mail_client.set_preferred_domain_suffix(domain_suffix)
+#         email = await ten_minute_mail_client.get_gmail(force_new=force_new)
+#         return {
+#             "address": email.address,
+#             "secondsLeft": email.seconds_left,
+#             "expiresAt": email.expires_at,
+#         }
+#     except Exception as e:
+#         logger.error(f"Error getting 10minutemail address: {e}", exc_info=True)
+#         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/ten-minute-mail/message-count")
-async def get_ten_minute_mail_message_count(
-    domain_suffix: Optional[str] = Query(".net", description="Preferred email suffix, e.g. .net or .com"),
-):
-    """
-    Get the number of messages received by the current 10minutemail inbox.
-    """
-    try:
-        ten_minute_mail_client.set_preferred_domain_suffix(domain_suffix)
-        email = await ten_minute_mail_client.get_gmail()
-        message_count = await ten_minute_mail_client.get_message_count()
-        return {
-            "address": email.address,
-            "secondsLeft": email.seconds_left,
-            "messageCount": message_count,
-        }
-    except Exception as e:
-        logger.error(f"Error getting 10minutemail message count: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+# @app.get("/ten-minute-mail/message-count")
+# async def get_ten_minute_mail_message_count(
+#     domain_suffix: Optional[str] = Query(".net", description="Preferred email suffix, e.g. .net or .com"),
+# ):
+#     """
+#     Get the number of messages received by the current 10minutemail inbox.
+#     """
+#     try:
+#         ten_minute_mail_client.set_preferred_domain_suffix(domain_suffix)
+#         email = await ten_minute_mail_client.get_gmail()
+#         message_count = await ten_minute_mail_client.get_message_count()
+#         return {
+#             "address": email.address,
+#             "secondsLeft": email.seconds_left,
+#             "messageCount": message_count,
+#         }
+#     except Exception as e:
+#         logger.error(f"Error getting 10minutemail message count: {e}", exc_info=True)
+#         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/ten-minute-mail/messages")
-async def get_ten_minute_mail_messages(
-    response: Response,
-    after_message_id: str = Query("0", description="Only return messages after this id"),
-    domain_suffix: Optional[str] = Query(".net", description="Preferred email suffix, e.g. .net or .com"),
-):
-    """
-    Get messages received by the current 10minutemail inbox.
-    """
-    try:
-        ten_minute_mail_client.set_preferred_domain_suffix(domain_suffix)
-        email = await ten_minute_mail_client.get_gmail()
-        messages_result = await ten_minute_mail_client.get_messages_result(after_message_id=after_message_id)
-        if messages_result.rate_limited and not messages_result.stale:
-            response.status_code = 429
-        return {
-            "address": email.address,
-            "secondsLeft": email.seconds_left,
-            "rateLimited": messages_result.rate_limited,
-            "retryAfterSeconds": messages_result.retry_after_seconds,
-            "stale": messages_result.stale,
-            "messageCount": messages_result.message_count,
-            "count": len(messages_result.messages),
-            "messages": messages_result.messages,
-        }
-    except Exception as e:
-        logger.error(f"Error getting 10minutemail messages: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+# @app.get("/ten-minute-mail/messages")
+# async def get_ten_minute_mail_messages(
+#     response: Response,
+#     after_message_id: str = Query("0", description="Only return messages after this id"),
+#     domain_suffix: Optional[str] = Query(".net", description="Preferred email suffix, e.g. .net or .com"),
+# ):
+#     """
+#     Get messages received by the current 10minutemail inbox.
+#     """
+#     try:
+#         ten_minute_mail_client.set_preferred_domain_suffix(domain_suffix)
+#         email = await ten_minute_mail_client.get_gmail()
+#         messages_result = await ten_minute_mail_client.get_messages_result(after_message_id=after_message_id)
+#         if messages_result.rate_limited and not messages_result.stale:
+#             response.status_code = 429
+#         return {
+#             "address": email.address,
+#             "secondsLeft": email.seconds_left,
+#             "rateLimited": messages_result.rate_limited,
+#             "retryAfterSeconds": messages_result.retry_after_seconds,
+#             "stale": messages_result.stale,
+#             "messageCount": messages_result.message_count,
+#             "count": len(messages_result.messages),
+#             "messages": messages_result.messages,
+#         }
+#     except Exception as e:
+#         logger.error(f"Error getting 10minutemail messages: {e}", exc_info=True)
+#         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/ten-minute-mail/otp")
-async def get_ten_minute_mail_otp(
-    after_message_id: str = Query("0", description="Only inspect messages after this id"),
-    timeout_seconds: float = Query(60.0, ge=0, le=300, description="How long to poll inbox for OTP"),
-    poll_interval_seconds: float = Query(10.0, ge=5, le=60, description="Delay between inbox checks"),
-    otp_digits: int = Query(4, ge=3, le=8, description="Expected OTP length"),
-    sender_contains: Optional[str] = Query("10times", description="Sender/subject/body filter"),
-    domain_suffix: Optional[str] = Query(".net", description="Preferred email suffix, e.g. .net or .com"),
-):
-    """
-    Get a one-time OTP from the current 10minutemail inbox.
-    """
-    try:
-        ten_minute_mail_client.set_preferred_domain_suffix(domain_suffix)
-        email = await ten_minute_mail_client.get_gmail()
-        otp_result = await ten_minute_mail_client.get_otp(
-            after_message_id=after_message_id,
-            timeout_seconds=timeout_seconds,
-            poll_interval_seconds=poll_interval_seconds,
-            otp_digits=otp_digits,
-            sender_contains=sender_contains,
-        )
-        if otp_result is None:
-            return {
-                "address": email.address,
-                "secondsLeft": email.seconds_left,
-                "otp": None,
-                "message": None,
-            }
+# @app.get("/ten-minute-mail/otp")
+# async def get_ten_minute_mail_otp(
+#     after_message_id: str = Query("0", description="Only inspect messages after this id"),
+#     timeout_seconds: float = Query(60.0, ge=0, le=300, description="How long to poll inbox for OTP"),
+#     poll_interval_seconds: float = Query(10.0, ge=5, le=60, description="Delay between inbox checks"),
+#     otp_digits: int = Query(4, ge=3, le=8, description="Expected OTP length"),
+#     sender_contains: Optional[str] = Query("10times", description="Sender/subject/body filter"),
+#     domain_suffix: Optional[str] = Query(".net", description="Preferred email suffix, e.g. .net or .com"),
+# ):
+#     """
+#     Get a one-time OTP from the current 10minutemail inbox.
+#     """
+#     try:
+#         ten_minute_mail_client.set_preferred_domain_suffix(domain_suffix)
+#         email = await ten_minute_mail_client.get_gmail()
+#         otp_result = await ten_minute_mail_client.get_otp(
+#             after_message_id=after_message_id,
+#             timeout_seconds=timeout_seconds,
+#             poll_interval_seconds=poll_interval_seconds,
+#             otp_digits=otp_digits,
+#             sender_contains=sender_contains,
+#         )
+#         if otp_result is None:
+#             return {
+#                 "address": email.address,
+#                 "secondsLeft": email.seconds_left,
+#                 "otp": None,
+#                 "message": None,
+#             }
 
-        return {
-            "address": email.address,
-            "secondsLeft": email.seconds_left,
-            "otp": otp_result.otp,
-            "message": otp_result.message,
-        }
-    except Exception as e:
-        logger.error(f"Error getting 10minutemail OTP: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+#         return {
+#             "address": email.address,
+#             "secondsLeft": email.seconds_left,
+#             "otp": otp_result.otp,
+#             "message": otp_result.message,
+#         }
+#     except Exception as e:
+#         logger.error(f"Error getting 10minutemail OTP: {e}", exc_info=True)
+#         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/debug/fetch-international-conference-alerts")
