@@ -275,17 +275,16 @@ class TenTimesIngestRequest(BaseModel):
         "https://10times.com/newyork-us/conferences",
         description="10times list URL, e.g. https://10times.com/newyork-us/conferences",
     )
-    source: Literal["auto", "html", "brightdata"] = Field(
-        "auto",
-        description="auto tries direct HTML first, then Bright Data when 10times returns the human-check wall.",
-    )
-    limit: int = Field(50, ge=1, le=500, description="Maximum events to return")
-    pages: int = Field(1, ge=1, le=20, description="List pages to crawl. Page 2+ uses 10times AJAX scroll endpoint.")
+    limit: int = Field(50, ge=1, le=2000, description="Maximum events to return")
+    pages: int = Field(1, ge=0, le=200, description="List pages to crawl. Use 0 to crawl until no new events are found.")
+    max_pages: int = Field(100, ge=1, le=200, description="Safety cap when pages=0 for the Playwright crawler")
     enrich_details: bool = Field(True, description="Fetch each detail URL and merge JSON-LD/detail metadata")
-    cookie: Optional[str] = Field(
-        None,
-        description="Optional Cookie header copied from a logged-in browser session when direct/Bright Data hits the human-check wall.",
-    )
+    headless: bool = Field(False, description="Run Playwright browser in headless mode for the new 10times crawler")
+    refresh_account_on_wall: bool = Field(True, description="Create a fresh temporary-email 10times login when the daily/research wall appears")
+    cloudflare_manual_wait_seconds: float = Field(180.0, ge=0, le=900, description="When Cloudflare security verification appears in headed mode, wait this many seconds for manual completion")
+    cloudflare_reload_attempts: int = Field(2, ge=0, le=10, description="Reload the page this many times when Cloudflare verification remains stuck")
+    cloudflare_reload_wait_seconds: float = Field(25.0, ge=0, le=180, description="Seconds to wait after each Cloudflare reload before polling again")
+    detail_concurrency: int = Field(3, ge=1, le=8, description="Number of 10times detail pages to open concurrently")
     persist: bool = Field(False, description="When false, only crawl and return events without writing Eagle DB")
 
 class TenTimesCrawlResponse(BaseModel):
