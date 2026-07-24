@@ -56,3 +56,8 @@ http://localhost:8006/ten-times-new/events/ingest
   "detail_concurrency": 3,
   "persist": false
 }
+
+
+
+
+playwright install chromiumc

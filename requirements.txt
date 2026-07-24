@@ -6,3 +6,5 @@ crawl4ai
 python-dotenv
 pydantic
 httpx
+beautifulsoup4
+playwright
