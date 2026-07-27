@@ -36,3 +36,28 @@ http://localhost:8006/meetup/events/ingest
     "persist": true, 
     "category": "api"
 }
+
+
+
+http://localhost:8006/ten-times-new/events/ingest
+
+{
+  "list_url": "https://10times.com/newyork-us/conferences",
+  "organization_id": "4c79cc31-2197-4228-be1a-1b81e7fdf7d1",
+  "category": "conference",
+  "limit": 10,
+  "pages": 0,
+  "max_pages": 10,
+  "enrich_details": true,
+  "headless": false,
+  "cloudflare_manual_wait_seconds": 8,
+  "cloudflare_reload_attempts": 5,
+  "cloudflare_reload_wait_seconds": 5,
+  "detail_concurrency": 3,
+  "persist": false
+}
+
+
+
+
+playwright install chromiumc

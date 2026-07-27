@@ -57,11 +57,12 @@ from international_conference_alerts_crawler import (
     crawl_ica_events_with_diagnostics,
     ingest_ica_events_to_eagle,
 )
-from ten_times_crawler import (
+from ten_times_crawler_new import (
     crawl_ten_times_events_with_diagnostics,
+    crawl_ten_times_events_with_playwright_new,
     ingest_ten_times_events_to_eagle,
+    ingest_ten_times_events_to_eagle_new,
 )
-from ten_times_crawler_new import crawl_ten_times_events_with_playwright_new
 from ten_minute_mail import TenMinuteMailClient
 import httpx
 import uvicorn
@@ -94,7 +95,7 @@ def _apply_request_category(
                 "city": event.get("city"),
                 "country": event.get("country"),
                 "eventType": event.get("eventType"),
-                "category": requested_category,
+                "category": requested_category if requested_category else event.get("category"),
                 "organizerName": event.get("organizerName"),
                 "organizerWebsite": event.get("organizerWebsite"),
                 "organizerContact": event.get("organizerContact"),
@@ -139,118 +140,118 @@ async def close_ten_minute_mail_client():
     await ten_minute_mail_client.aclose()
 
 
-@app.get("/ten-minute-mail/address")
-async def get_ten_minute_mail_address(
-    force_new: bool = Query(False, description="Force a fresh inbox"),
-    domain_suffix: Optional[str] = Query(".net", description="Preferred email suffix, e.g. .net or .com"),
-):
-    """
-    Get a 10minutemail address and remaining lifetime.
-    Reuses the current inbox until it expires unless force_new=true.
-    """
-    try:
-        ten_minute_mail_client.set_preferred_domain_suffix(domain_suffix)
-        email = await ten_minute_mail_client.get_gmail(force_new=force_new)
-        return {
-            "address": email.address,
-            "secondsLeft": email.seconds_left,
-            "expiresAt": email.expires_at,
-        }
-    except Exception as e:
-        logger.error(f"Error getting 10minutemail address: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+# @app.get("/ten-minute-mail/address")
+# async def get_ten_minute_mail_address(
+#     force_new: bool = Query(False, description="Force a fresh inbox"),
+#     domain_suffix: Optional[str] = Query(".net", description="Preferred email suffix, e.g. .net or .com"),
+# ):
+#     """
+#     Get a 10minutemail address and remaining lifetime.
+#     Reuses the current inbox until it expires unless force_new=true.
+#     """
+#     try:
+#         ten_minute_mail_client.set_preferred_domain_suffix(domain_suffix)
+#         email = await ten_minute_mail_client.get_gmail(force_new=force_new)
+#         return {
+#             "address": email.address,
+#             "secondsLeft": email.seconds_left,
+#             "expiresAt": email.expires_at,
+#         }
+#     except Exception as e:
+#         logger.error(f"Error getting 10minutemail address: {e}", exc_info=True)
+#         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/ten-minute-mail/message-count")
-async def get_ten_minute_mail_message_count(
-    domain_suffix: Optional[str] = Query(".net", description="Preferred email suffix, e.g. .net or .com"),
-):
-    """
-    Get the number of messages received by the current 10minutemail inbox.
-    """
-    try:
-        ten_minute_mail_client.set_preferred_domain_suffix(domain_suffix)
-        email = await ten_minute_mail_client.get_gmail()
-        message_count = await ten_minute_mail_client.get_message_count()
-        return {
-            "address": email.address,
-            "secondsLeft": email.seconds_left,
-            "messageCount": message_count,
-        }
-    except Exception as e:
-        logger.error(f"Error getting 10minutemail message count: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+# @app.get("/ten-minute-mail/message-count")
+# async def get_ten_minute_mail_message_count(
+#     domain_suffix: Optional[str] = Query(".net", description="Preferred email suffix, e.g. .net or .com"),
+# ):
+#     """
+#     Get the number of messages received by the current 10minutemail inbox.
+#     """
+#     try:
+#         ten_minute_mail_client.set_preferred_domain_suffix(domain_suffix)
+#         email = await ten_minute_mail_client.get_gmail()
+#         message_count = await ten_minute_mail_client.get_message_count()
+#         return {
+#             "address": email.address,
+#             "secondsLeft": email.seconds_left,
+#             "messageCount": message_count,
+#         }
+#     except Exception as e:
+#         logger.error(f"Error getting 10minutemail message count: {e}", exc_info=True)
+#         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/ten-minute-mail/messages")
-async def get_ten_minute_mail_messages(
-    response: Response,
-    after_message_id: str = Query("0", description="Only return messages after this id"),
-    domain_suffix: Optional[str] = Query(".net", description="Preferred email suffix, e.g. .net or .com"),
-):
-    """
-    Get messages received by the current 10minutemail inbox.
-    """
-    try:
-        ten_minute_mail_client.set_preferred_domain_suffix(domain_suffix)
-        email = await ten_minute_mail_client.get_gmail()
-        messages_result = await ten_minute_mail_client.get_messages_result(after_message_id=after_message_id)
-        if messages_result.rate_limited and not messages_result.stale:
-            response.status_code = 429
-        return {
-            "address": email.address,
-            "secondsLeft": email.seconds_left,
-            "rateLimited": messages_result.rate_limited,
-            "retryAfterSeconds": messages_result.retry_after_seconds,
-            "stale": messages_result.stale,
-            "messageCount": messages_result.message_count,
-            "count": len(messages_result.messages),
-            "messages": messages_result.messages,
-        }
-    except Exception as e:
-        logger.error(f"Error getting 10minutemail messages: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+# @app.get("/ten-minute-mail/messages")
+# async def get_ten_minute_mail_messages(
+#     response: Response,
+#     after_message_id: str = Query("0", description="Only return messages after this id"),
+#     domain_suffix: Optional[str] = Query(".net", description="Preferred email suffix, e.g. .net or .com"),
+# ):
+#     """
+#     Get messages received by the current 10minutemail inbox.
+#     """
+#     try:
+#         ten_minute_mail_client.set_preferred_domain_suffix(domain_suffix)
+#         email = await ten_minute_mail_client.get_gmail()
+#         messages_result = await ten_minute_mail_client.get_messages_result(after_message_id=after_message_id)
+#         if messages_result.rate_limited and not messages_result.stale:
+#             response.status_code = 429
+#         return {
+#             "address": email.address,
+#             "secondsLeft": email.seconds_left,
+#             "rateLimited": messages_result.rate_limited,
+#             "retryAfterSeconds": messages_result.retry_after_seconds,
+#             "stale": messages_result.stale,
+#             "messageCount": messages_result.message_count,
+#             "count": len(messages_result.messages),
+#             "messages": messages_result.messages,
+#         }
+#     except Exception as e:
+#         logger.error(f"Error getting 10minutemail messages: {e}", exc_info=True)
+#         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/ten-minute-mail/otp")
-async def get_ten_minute_mail_otp(
-    after_message_id: str = Query("0", description="Only inspect messages after this id"),
-    timeout_seconds: float = Query(60.0, ge=0, le=300, description="How long to poll inbox for OTP"),
-    poll_interval_seconds: float = Query(10.0, ge=5, le=60, description="Delay between inbox checks"),
-    otp_digits: int = Query(4, ge=3, le=8, description="Expected OTP length"),
-    sender_contains: Optional[str] = Query("10times", description="Sender/subject/body filter"),
-    domain_suffix: Optional[str] = Query(".net", description="Preferred email suffix, e.g. .net or .com"),
-):
-    """
-    Get a one-time OTP from the current 10minutemail inbox.
-    """
-    try:
-        ten_minute_mail_client.set_preferred_domain_suffix(domain_suffix)
-        email = await ten_minute_mail_client.get_gmail()
-        otp_result = await ten_minute_mail_client.get_otp(
-            after_message_id=after_message_id,
-            timeout_seconds=timeout_seconds,
-            poll_interval_seconds=poll_interval_seconds,
-            otp_digits=otp_digits,
-            sender_contains=sender_contains,
-        )
-        if otp_result is None:
-            return {
-                "address": email.address,
-                "secondsLeft": email.seconds_left,
-                "otp": None,
-                "message": None,
-            }
+# @app.get("/ten-minute-mail/otp")
+# async def get_ten_minute_mail_otp(
+#     after_message_id: str = Query("0", description="Only inspect messages after this id"),
+#     timeout_seconds: float = Query(60.0, ge=0, le=300, description="How long to poll inbox for OTP"),
+#     poll_interval_seconds: float = Query(10.0, ge=5, le=60, description="Delay between inbox checks"),
+#     otp_digits: int = Query(4, ge=3, le=8, description="Expected OTP length"),
+#     sender_contains: Optional[str] = Query("10times", description="Sender/subject/body filter"),
+#     domain_suffix: Optional[str] = Query(".net", description="Preferred email suffix, e.g. .net or .com"),
+# ):
+#     """
+#     Get a one-time OTP from the current 10minutemail inbox.
+#     """
+#     try:
+#         ten_minute_mail_client.set_preferred_domain_suffix(domain_suffix)
+#         email = await ten_minute_mail_client.get_gmail()
+#         otp_result = await ten_minute_mail_client.get_otp(
+#             after_message_id=after_message_id,
+#             timeout_seconds=timeout_seconds,
+#             poll_interval_seconds=poll_interval_seconds,
+#             otp_digits=otp_digits,
+#             sender_contains=sender_contains,
+#         )
+#         if otp_result is None:
+#             return {
+#                 "address": email.address,
+#                 "secondsLeft": email.seconds_left,
+#                 "otp": None,
+#                 "message": None,
+#             }
 
-        return {
-            "address": email.address,
-            "secondsLeft": email.seconds_left,
-            "otp": otp_result.otp,
-            "message": otp_result.message,
-        }
-    except Exception as e:
-        logger.error(f"Error getting 10minutemail OTP: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+#         return {
+#             "address": email.address,
+#             "secondsLeft": email.seconds_left,
+#             "otp": otp_result.otp,
+#             "message": otp_result.message,
+#         }
+#     except Exception as e:
+#         logger.error(f"Error getting 10minutemail OTP: {e}", exc_info=True)
+#         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/debug/fetch-international-conference-alerts")
@@ -626,33 +627,43 @@ async def get_ten_times_events(
         "https://10times.com/newyork-us/conferences",
         description="10times list URL, e.g. https://10times.com/newyork-us/conferences",
     ),
-    source: str = Query("auto", pattern="^(auto|html|brightdata)$", description="Crawl source"),
-    limit: int = Query(50, ge=1, le=500, description="Max events to return"),
-    pages: int = Query(1, ge=1, le=20, description="List pages to crawl"),
+    limit: int = Query(50, ge=1, le=2000, description="Max events to return"),
+    pages: int = Query(1, ge=0, le=200, description="List pages to crawl. Use 0 to crawl until no new events are found."),
+    max_pages: int = Query(100, ge=1, le=200, description="Safety cap when pages=0"),
     enrich_details: bool = Query(True, description="Fetch detail pages"),
-    cookie: Optional[str] = Query(None, description="Optional Cookie header copied from a logged-in browser session"),
+    headless: bool = Query(False, description="Run Playwright browser in headless mode"),
+    refresh_account_on_wall: bool = Query(True, description="Create a fresh temporary-email 10times login when the daily/research wall appears"),
+    cloudflare_manual_wait_seconds: float = Query(180.0, ge=0, le=900, description="When Cloudflare security verification appears in headed mode, wait this many seconds for manual completion"),
+    cloudflare_reload_attempts: int = Query(2, ge=0, le=10, description="Reload the page this many times when Cloudflare verification remains stuck"),
+    cloudflare_reload_wait_seconds: float = Query(25.0, ge=0, le=180, description="Seconds to wait after each Cloudflare reload before polling again"),
+    detail_concurrency: int = Query(3, ge=1, le=8, description="Number of 10times detail pages to open concurrently"),
 ):
     """
-    Crawl 10times list/detail HTML.
-    Direct HTML is tried first; Bright Data is used when source=auto and 10times
-    returns its human-check wall.
+    Crawl 10times with Playwright-rendered HTML.
     """
     logger.info(
-        "Received 10times crawl list_url='%s' source=%s limit=%s pages=%s enrich_details=%s",
+        "Received 10times crawl list_url='%s' limit=%s pages=%s max_pages=%s enrich_details=%s headless=%s detail_concurrency=%s",
         list_url,
-        source,
         limit,
         pages,
+        max_pages,
         enrich_details,
+        headless,
+        detail_concurrency,
     )
     try:
-        crawl_result = await crawl_ten_times_events_with_diagnostics(
+        crawl_result = await crawl_ten_times_events_with_playwright_new(
             list_url=list_url,
-            source=source,  # type: ignore[arg-type]
             limit=limit,
             pages=pages,
+            max_pages=max_pages,
             enrich_details=enrich_details,
-            cookie=cookie,
+            headless=headless,
+            refresh_account_on_wall=refresh_account_on_wall,
+            cloudflare_manual_wait_seconds=cloudflare_manual_wait_seconds,
+            cloudflare_reload_attempts=cloudflare_reload_attempts,
+            cloudflare_reload_wait_seconds=cloudflare_reload_wait_seconds,
+            detail_concurrency=detail_concurrency,
         )
         return {
             "count": len(crawl_result["events"]),
@@ -678,12 +689,15 @@ async def get_ten_times_events_new(
     headless: bool = Query(False, description="Run Playwright browser in headless mode"),
     refresh_account_on_wall: bool = Query(True, description="Create a fresh temporary-email 10times login when the daily/research wall appears"),
     cloudflare_manual_wait_seconds: float = Query(180.0, ge=0, le=900, description="When Cloudflare security verification appears in headed mode, wait this many seconds for manual completion"),
+    cloudflare_reload_attempts: int = Query(2, ge=0, le=10, description="Reload the page this many times when Cloudflare verification remains stuck"),
+    cloudflare_reload_wait_seconds: float = Query(25.0, ge=0, le=180, description="Seconds to wait after each Cloudflare reload before polling again"),
+    detail_concurrency: int = Query(3, ge=1, le=8, description="Number of 10times detail pages to open concurrently"),
 ):
     """
     Crawl 10times with Playwright-rendered HTML and parse it with the 10times parser.
     """
     logger.info(
-        "Received new Playwright 10times crawl list_url='%s' limit=%s pages=%s max_pages=%s enrich_details=%s headless=%s refresh_account_on_wall=%s cloudflare_manual_wait_seconds=%s",
+        "Received new Playwright 10times crawl list_url='%s' limit=%s pages=%s max_pages=%s enrich_details=%s headless=%s refresh_account_on_wall=%s cloudflare_manual_wait_seconds=%s detail_concurrency=%s",
         list_url,
         limit,
         pages,
@@ -692,6 +706,7 @@ async def get_ten_times_events_new(
         headless,
         refresh_account_on_wall,
         cloudflare_manual_wait_seconds,
+        detail_concurrency,
     )
     try:
         crawl_result = await crawl_ten_times_events_with_playwright_new(
@@ -703,6 +718,9 @@ async def get_ten_times_events_new(
             headless=headless,
             refresh_account_on_wall=refresh_account_on_wall,
             cloudflare_manual_wait_seconds=cloudflare_manual_wait_seconds,
+            cloudflare_reload_attempts=cloudflare_reload_attempts,
+            cloudflare_reload_wait_seconds=cloudflare_reload_wait_seconds,
+            detail_concurrency=detail_concurrency,
         )
         return {
             "count": len(crawl_result["events"]),
@@ -715,31 +733,32 @@ async def get_ten_times_events_new(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/ten-times/events/ingest", response_model=EagleIngestResponse)
-async def ingest_ten_times_events(request: TenTimesIngestRequest):
+@app.post("/ten-times-new/events/ingest", response_model=EagleIngestResponse)
+async def ingest_ten_times_events_new(request: TenTimesIngestRequest):
     """
-    Crawl 10times list/detail HTML, then optionally import into Eagle via generic importer.
+    Crawl 10times with Playwright-rendered HTML, then optionally import into Eagle.
     Set persist=false to preview mapped events first.
     """
     logger.info(
-        "Received 10times ingest list_url='%s' source=%s limit=%s pages=%s persist=%s",
-        request.list_url,
-        request.source,
-        request.limit,
-        request.pages,
-        request.persist,
+        "[10times] POST /ten-times-new/events/ingest body=%s",
+        request.model_dump() if hasattr(request, "model_dump") else request.dict(),
     )
     try:
-        crawl_result = await crawl_ten_times_events_with_diagnostics(
+        crawl_result = await crawl_ten_times_events_with_playwright_new(
             list_url=request.list_url,
-            source=request.source,
             limit=request.limit,
             pages=request.pages,
+            max_pages=request.max_pages,
             enrich_details=request.enrich_details,
-            cookie=request.cookie,
+            headless=request.headless,
+            refresh_account_on_wall=request.refresh_account_on_wall,
+            cloudflare_manual_wait_seconds=request.cloudflare_manual_wait_seconds,
+            cloudflare_reload_attempts=request.cloudflare_reload_attempts,
+            cloudflare_reload_wait_seconds=request.cloudflare_reload_wait_seconds,
+            detail_concurrency=request.detail_concurrency,
         )
         events = _apply_request_category(crawl_result["events"], request.category)
-        return await ingest_ten_times_events_to_eagle(
+        return await ingest_ten_times_events_to_eagle_new(
             organization_id=request.organization_id,
             workspace_id=request.workspace_id,
             events=events,
@@ -748,22 +767,56 @@ async def ingest_ten_times_events(request: TenTimesIngestRequest):
             persist=request.persist,
         )
     except Exception as e:
-        logger.error(f"Error ingesting 10times events: {e}", exc_info=True)
+        logger.error(f"Error ingesting 10times events with new crawler: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/ten-times-new/events/ingest")
+async def ten_times_new_ingest_usage():
+    return {
+        "message": "Use POST /ten-times-new/events/ingest to crawl 10times with Playwright and optionally import into Eagle.",
+        "example_body": {
+            "list_url": "https://10times.com/newyork-us/conferences",
+            "limit": 50,
+            "pages": 0,
+            "max_pages": 10,
+            "enrich_details": True,
+            "headless": False,
+            "cloudflare_manual_wait_seconds": 60,
+            "cloudflare_reload_attempts": 3,
+            "cloudflare_reload_wait_seconds": 15,
+            "detail_concurrency": 3,
+            "persist": False,
+        },
+    }
+
+
+@app.post("/ten-times/events/ingest", response_model=EagleIngestResponse)
+async def ingest_ten_times_events(request: TenTimesIngestRequest):
+    """
+    Crawl 10times list/detail HTML, then optionally import into Eagle via generic importer.
+    Set persist=false to preview mapped events first.
+    """
+    return await ingest_ten_times_events_new(request)
 
 
 @app.get("/ten-times/events/ingest")
 async def ten_times_ingest_usage():
     return {
-        "message": "Use POST /ten-times/events/ingest to crawl 10times list/detail HTML and optionally import into Eagle.",
-        "behavior": "source=auto fetches direct HTML first, then Bright Data when the direct response is 403/human-check.",
-        "note": "If both direct and Bright Data return the 10times human-check wall, pass a Cookie header copied from a logged-in browser session.",
+        "message": "Use POST /ten-times/events/ingest to crawl 10times with Playwright and optionally import into Eagle.",
+        "behavior": "This endpoint uses the new Playwright 10times crawler. No source/brightdata option is used.",
         "example_body": {
             "list_url": "https://10times.com/newyork-us/conferences",
-            "source": "auto",
             "limit": 10,
-            "pages": 2,
+            "pages": 0,
+            "max_pages": 10,
+            "category": "Conference",
             "enrich_details": True,
+            "headless": False,
+            "cloudflare_manual_wait_seconds": 60,
+            "cloudflare_reload_attempts": 3,
+            "cloudflare_reload_wait_seconds": 15,
+            "detail_concurrency": 3,
             "persist": False,
         },
     }
