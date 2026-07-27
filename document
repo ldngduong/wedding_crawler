@@ -61,3 +61,22 @@ http://localhost:8006/ten-times-new/events/ingest
 
 
 playwright install chromiumc
+
+
+
+
+http://localhost:8006/liwines/events/ingest
+
+{
+  "list_url": "https://liwines.com/events/",
+  "limit": 500,
+  "post_ids": [],
+  "source": "auto",
+  "category": "api",
+  "enrich_details": true,
+  "enrich_itinerary": true,
+  "auto_register": true,
+  "registration_headless": true,
+  "detail_concurrency": 4,
+  "persist": false
+}

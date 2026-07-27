@@ -236,6 +236,47 @@ class InternationalConferenceAlertsCrawlResponse(BaseModel):
     parse_failures: List[dict] = Field(default_factory=list)
     diagnostics: dict = Field(default_factory=dict)
 
+class LiwinesIngestRequest(BaseModel):
+    organization_id: Optional[str] = Field(None, description="Optional Eagle organization UUID")
+    workspace_id: Optional[str] = Field(None, description="Optional Eagle workspace UUID")
+    category: Optional[str] = Field(None, description="Category to assign to every mapped event")
+    list_url: str = Field("https://liwines.com/events/", description="Long Island Wine Country events list URL")
+    limit: int = Field(50, ge=1, le=500, description="Maximum LI Wines events to fetch")
+    post_ids: List[str] = Field(
+        default_factory=list,
+        description="Optional LI Wines event post IDs from data-id/data-post-id. When set, only these events are returned/enriched.",
+    )
+    source: Literal["auto", "api", "html"] = Field(
+        "auto",
+        description="auto probes WordPress REST first, then falls back to HTML; api reports diagnostics if no public event API exists; html parses rendered event cards.",
+    )
+    enrich_details: bool = Field(True, description="Fetch event detail pages for description, contact, and address")
+    enrich_itinerary: bool = Field(
+        False,
+        description="When true, uses a logged-in WordPress session cookie to add events to itinerary and merge address/lat/lng from get_itinerary_visits.",
+    )
+    session_cookie: Optional[str] = Field(
+        None,
+        description="Raw Cookie header from a logged-in liwines.com browser session. Used for enrich_itinerary=true when auto_register=false.",
+    )
+    nonce: Optional[str] = Field(
+        None,
+        description="Optional myajax nonce. If omitted, crawler extracts it from the events page HTML.",
+    )
+    auto_register: bool = Field(
+        False,
+        description="When true and no session_cookie is provided, use Playwright to register a throwaway LI Wines account and reuse its cookies for itinerary enrichment.",
+    )
+    registration_headless: bool = Field(True, description="Run the LI Wines Playwright registration browser in headless mode")
+    detail_concurrency: int = Field(4, ge=1, le=10, description="Number of detail pages to fetch concurrently")
+    persist: bool = Field(False, description="When false, only crawl and return events without writing Eagle DB")
+
+class LiwinesCrawlResponse(BaseModel):
+    count: int
+    events: List[dict]
+    parse_failures: List[dict] = Field(default_factory=list)
+    diagnostics: dict = Field(default_factory=dict)
+
 class FirecrawlScraperIngestRequest(BaseModel):
     organization_id: Optional[str] = Field(None, description="Optional Eagle organization UUID")
     workspace_id: Optional[str] = Field(None, description="Optional Eagle workspace UUID")

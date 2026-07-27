@@ -21,6 +21,8 @@ from schemas import (
     HumanitixIngestRequest,
     InternationalConferenceAlertsCrawlResponse,
     InternationalConferenceAlertsIngestRequest,
+    LiwinesCrawlResponse,
+    LiwinesIngestRequest,
     LumaIngestRequest,
     MeetupIngestRequest,
     StubHubIngestRequest,
@@ -56,6 +58,10 @@ from discover_events_crawler import (
 from international_conference_alerts_crawler import (
     crawl_ica_events_with_diagnostics,
     ingest_ica_events_to_eagle,
+)
+from liwines_crawler import (
+    crawl_liwines_events_with_diagnostics,
+    ingest_liwines_events_to_eagle,
 )
 from ten_times_crawler_new import (
     crawl_ten_times_events_with_diagnostics,
@@ -131,6 +137,8 @@ async def root():
             "ten_times_ingest": "/ten-times/events/ingest",
             "international_conference_alerts": "/international-conference-alerts/events",
             "international_conference_alerts_ingest": "/international-conference-alerts/events/ingest",
+            "liwines_events": "/liwines/events",
+            "liwines_ingest": "/liwines/events/ingest",
         }
     }
 
@@ -616,6 +624,122 @@ async def firecrawl_scraper_ingest_usage():
             "event_url_regex": "internationalconferencealerts\\.com/event-",
             "event_type": "Conference",
             "source_provider": "international_conference_alerts_firecrawl",
+            "persist": False,
+        },
+    }
+
+
+@app.get("/liwines/events", response_model=LiwinesCrawlResponse)
+async def get_liwines_events(
+    list_url: str = Query("https://liwines.com/events/", description="Long Island Wine Country events list URL"),
+    limit: int = Query(50, ge=1, le=500, description="Max events to return"),
+    post_ids: List[str] = Query(default_factory=list, description="Optional event post IDs to include"),
+    source: str = Query("auto", pattern="^(auto|api|html)$", description="Crawl source"),
+    enrich_details: bool = Query(True, description="Fetch event detail pages"),
+    enrich_itinerary: bool = Query(False, description="Use logged-in itinerary AJAX enrichment"),
+    session_cookie: Optional[str] = Query(None, description="Raw Cookie header from logged-in liwines.com session"),
+    nonce: Optional[str] = Query(None, description="Optional myajax nonce"),
+    auto_register: bool = Query(False, description="Use Playwright to register a throwaway LI Wines account when no cookie is provided"),
+    registration_headless: bool = Query(True, description="Run LI Wines registration browser headless"),
+    detail_concurrency: int = Query(4, ge=1, le=10, description="Number of detail pages to fetch concurrently"),
+):
+    """
+    Crawl Long Island Wine Country events from rendered HTML cards and optional detail pages.
+    """
+    logger.info(
+        "Received LI Wines crawl list_url='%s' limit=%s source=%s enrich_details=%s enrich_itinerary=%s detail_concurrency=%s",
+        list_url,
+        limit,
+        source,
+        enrich_details,
+        enrich_itinerary,
+        detail_concurrency,
+    )
+    try:
+        crawl_result = await crawl_liwines_events_with_diagnostics(
+            list_url=list_url,
+            limit=limit,
+            post_ids=post_ids,
+            source=source,  # type: ignore[arg-type]
+            enrich_details=enrich_details,
+            enrich_itinerary=enrich_itinerary,
+            session_cookie=session_cookie,
+            nonce=nonce,
+            auto_register=auto_register,
+            registration_headless=registration_headless,
+            detail_concurrency=detail_concurrency,
+        )
+        return {
+            "count": len(crawl_result["events"]),
+            "events": crawl_result["events"],
+            "parse_failures": crawl_result["parse_failures"],
+            "diagnostics": crawl_result.get("diagnostics", {}),
+        }
+    except Exception as e:
+        logger.error(f"Error crawling LI Wines: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/liwines/events/ingest", response_model=EagleIngestResponse)
+async def ingest_liwines_events(request: LiwinesIngestRequest):
+    """
+    Crawl Long Island Wine Country HTML event pages, then optionally import into Eagle.
+    Set persist=false to preview mapped events first.
+    """
+    logger.info(
+        "Received LI Wines ingest list_url='%s' limit=%s source=%s enrich_details=%s enrich_itinerary=%s persist=%s",
+        request.list_url,
+        request.limit,
+        request.source,
+        request.enrich_details,
+        request.enrich_itinerary,
+        request.persist,
+    )
+    try:
+        crawl_result = await crawl_liwines_events_with_diagnostics(
+            list_url=request.list_url,
+            limit=request.limit,
+            post_ids=request.post_ids,
+            source=request.source,
+            enrich_details=request.enrich_details,
+            enrich_itinerary=request.enrich_itinerary,
+            session_cookie=request.session_cookie,
+            nonce=request.nonce,
+            auto_register=request.auto_register,
+            registration_headless=request.registration_headless,
+            detail_concurrency=request.detail_concurrency,
+        )
+        events = _apply_request_category(crawl_result["events"], request.category)
+        return await ingest_liwines_events_to_eagle(
+            organization_id=request.organization_id,
+            workspace_id=request.workspace_id,
+            events=events,
+            parse_failures=crawl_result["parse_failures"],
+            diagnostics=crawl_result.get("diagnostics", {}),
+            persist=request.persist,
+        )
+    except Exception as e:
+        logger.error(f"Error ingesting LI Wines events: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/liwines/events/ingest")
+async def liwines_ingest_usage():
+    return {
+        "message": "Use POST /liwines/events/ingest to crawl Long Island Wine Country HTML events and optionally import into Eagle.",
+        "example_body": {
+            "list_url": "https://liwines.com/events/",
+            "limit": 50,
+            "post_ids": [],
+            "source": "auto",
+            "category": "Wine Event",
+            "enrich_details": True,
+            "enrich_itinerary": False,
+            "auto_register": False,
+            "registration_headless": True,
+            "session_cookie": "wordpress_logged_in_...=...; other_cookie=...",
+            "nonce": None,
+            "detail_concurrency": 4,
             "persist": False,
         },
     }
