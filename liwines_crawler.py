@@ -36,6 +36,17 @@ def _read_text(value: Any) -> Optional[str]:
     return text or None
 
 
+def _read_multiline_text(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    lines = []
+    for line in str(value).replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        cleaned = " ".join(line.split())
+        if cleaned:
+            lines.append(cleaned)
+    return "\n".join(lines) or None
+
+
 def _first_text(*values: Any) -> Optional[str]:
     for value in values:
         text = _read_text(value)
@@ -390,7 +401,7 @@ def _parse_detail_fields(html_text: str, source_url: str) -> Dict[str, Any]:
     description_node = soup.select_one(".wysiwyg")
     if description_node:
         raw_description = description_node.get_text("\n", strip=True)
-        detail["description"] = _read_text(raw_description)
+        detail["description"] = _read_multiline_text(raw_description)
 
     image = soup.select_one(".visit-details__item img.wp-post-image, .subheader")
     if isinstance(image, Tag) and image.name == "img":
